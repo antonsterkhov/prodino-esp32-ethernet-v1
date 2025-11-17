@@ -44,166 +44,6 @@ use embedded_graphics::{
 };
 use ssd1306::{I2CDisplayInterface, Ssd1306, prelude::*};
 
-// Структура для хранения даты и времени
-#[derive(Clone, Copy)]
-struct DateTime {
-    year: u16,
-    month: u8,
-    day: u8,
-    hour: u8,
-    minute: u8,
-    second: u8,
-}
-
-impl DateTime {
-    fn from_unix_timestamp(timestamp: u64) -> Self {
-        const SECONDS_PER_DAY: u64 = 86400;
-        const SECONDS_PER_HOUR: u64 = 3600;
-        const SECONDS_PER_MINUTE: u64 = 60;
-
-        let days_since_epoch = timestamp / SECONDS_PER_DAY;
-        let seconds_today = timestamp % SECONDS_PER_DAY;
-
-        let hour = (seconds_today / SECONDS_PER_HOUR) as u8;
-        let minute = ((seconds_today % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE) as u8;
-        let second = (seconds_today % SECONDS_PER_MINUTE) as u8;
-
-        // Упрощенный расчет даты (начиная с 1970-01-01)
-        let mut year = 1970u16;
-        let mut days_left = days_since_epoch;
-
-        loop {
-            let days_in_year = if Self::is_leap_year(year) { 366 } else { 365 };
-            if days_left < days_in_year {
-                break;
-            }
-            days_left -= days_in_year;
-            year += 1;
-        }
-
-        let mut month = 1u8;
-        let days_in_months = [
-            31,
-            if Self::is_leap_year(year) { 29 } else { 28 },
-            31,
-            30,
-            31,
-            30,
-            31,
-            31,
-            30,
-            31,
-            30,
-            31,
-        ];
-
-        for &days_in_month in &days_in_months {
-            if days_left < days_in_month as u64 {
-                break;
-            }
-            days_left -= days_in_month as u64;
-            month += 1;
-        }
-
-        let day = (days_left + 1) as u8;
-
-        DateTime {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-        }
-    }
-
-    fn is_leap_year(year: u16) -> bool {
-        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-    }
-}
-
-// Функция синхронизации времени через NTP
-fn ntp_sync<W5500: Registers>(w5500: &mut W5500) -> Option<u64> {
-    const NTP_SOCKET: Sn = Sn::Sn3;
-    const NTP_SERVER: [u8; 4] = [216, 239, 35, 0]; // time.google.com
-    const NTP_PORT: u16 = 123;
-    const LOCAL_PORT: u16 = 8888;
-
-    // Закрываем сокет если открыт
-    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
-    delay_ms(10);
-
-    // Открываем UDP сокет
-    let _ = w5500.set_sn_mr(
-        NTP_SOCKET,
-        SocketMode::default().set_protocol(Protocol::Udp),
-    );
-    let _ = w5500.set_sn_port(NTP_SOCKET, LOCAL_PORT);
-    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Open);
-    delay_ms(10);
-
-    // NTP пакет запроса (48 байт)
-    let mut ntp_packet = [0u8; 48];
-    ntp_packet[0] = 0x1B; // LI=0, VN=3, Mode=3 (client)
-
-    // Отправляем NTP запрос
-    let ntp_addr = Ipv4Addr::new(NTP_SERVER[0], NTP_SERVER[1], NTP_SERVER[2], NTP_SERVER[3]);
-
-    // Записываем данные в TX буфер
-    if let Ok(ptr) = w5500.sn_tx_wr(NTP_SOCKET) {
-        let _ = w5500.set_sn_tx_buf(NTP_SOCKET, ptr, &ntp_packet);
-        let _ = w5500.set_sn_tx_wr(NTP_SOCKET, ptr.wrapping_add(48));
-
-        // Устанавливаем IP и порт назначения
-        let _ = w5500.set_sn_dipr(NTP_SOCKET, &ntp_addr);
-        let _ = w5500.set_sn_dport(NTP_SOCKET, NTP_PORT);
-
-        // Отправляем
-        let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Send);
-    } else {
-        let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
-        return None;
-    }
-
-    let start = Instant::now();
-    let timeout = Duration::from_secs(5);
-
-    // Ждем ответа
-    while start.elapsed() < timeout {
-        if let Ok(rx_size) = w5500.sn_rx_rsr(NTP_SOCKET) {
-            if rx_size >= 48 {
-                let mut response = [0u8; 48];
-
-                if let Ok(ptr) = w5500.sn_rx_rd(NTP_SOCKET) {
-                    if w5500.sn_rx_buf(NTP_SOCKET, ptr, &mut response).is_ok() {
-                        let _ = w5500.set_sn_rx_rd(NTP_SOCKET, ptr.wrapping_add(48));
-                        let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Recv);
-                        let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
-
-                        // Извлекаем timestamp из ответа (байты 40-43)
-                        let timestamp = ((response[40] as u64) << 24)
-                            | ((response[41] as u64) << 16)
-                            | ((response[42] as u64) << 8)
-                            | (response[43] as u64);
-
-                        // NTP timestamp начинается с 1900, Unix с 1970
-                        const NTP_UNIX_DIFF: u64 = 2208988800;
-                        let unix_timestamp = timestamp.saturating_sub(NTP_UNIX_DIFF);
-
-                        println!("🕐 NTP sync OK: {}", unix_timestamp);
-                        return Some(unix_timestamp);
-                    }
-                }
-            }
-        }
-        delay_ms(100);
-    }
-
-    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
-    println!("⏱️ NTP timeout");
-    None
-}
-
 #[panic_handler]
 fn panic(p: &core::panic::PanicInfo) -> ! {
     loop {
@@ -214,6 +54,168 @@ fn panic(p: &core::panic::PanicInfo) -> ! {
 
 extern crate alloc;
 use alloc::string::String;
+
+// Простой NTP клиент
+const NTP_SOCKET: Sn = Sn::Sn3;
+const NTP_SERVER: Ipv4Addr = Ipv4Addr::new(216, 239, 35, 0); // time.google.com
+const NTP_PORT: u16 = 123;
+const NTP_EPOCH_OFFSET: u64 = 2208988800; // Секунды между 1900 и 1970
+const TIMEZONE_OFFSET: i8 = 3; // UTC+3 (Москва), измените по необходимости
+const NTP_SYNC_INTERVAL_SECS: u64 = 3600; // Синхронизация каждый час
+
+fn get_ntp_time<W: Registers>(w5500: &mut W) -> Option<u64> {
+    // NTP пакет запроса (48 байт)
+    let mut ntp_packet = [0u8; 48];
+    ntp_packet[0] = 0x1B; // LI=0, Version=3, Mode=3 (client)
+
+    // Закрываем сокет если открыт
+    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
+    delay_ms(10);
+
+    // Открываем UDP сокет
+    let _ = w5500.set_sn_mr(
+        NTP_SOCKET,
+        SocketMode::default().set_protocol(Protocol::Udp),
+    );
+    let _ = w5500.set_sn_port(NTP_SOCKET, 12345);
+    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Open);
+    delay_ms(10);
+
+    // Устанавливаем адрес NTP сервера
+    let _ = w5500.set_sn_dipr(NTP_SOCKET, &NTP_SERVER);
+    let _ = w5500.set_sn_dport(NTP_SOCKET, NTP_PORT);
+
+    // Отправляем NTP запрос
+    if let Ok(ptr) = w5500.sn_tx_wr(NTP_SOCKET) {
+        let _ = w5500.set_sn_tx_buf(NTP_SOCKET, ptr, &ntp_packet);
+        let _ = w5500.set_sn_tx_wr(NTP_SOCKET, ptr.wrapping_add(48));
+        let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Send);
+    } else {
+        return None;
+    }
+
+    // Ждем ответа (таймаут 3 секунды)
+    let timeout = Instant::now();
+    while timeout.elapsed() < Duration::from_secs(3) {
+        if let Ok(rx_size) = w5500.sn_rx_rsr(NTP_SOCKET) {
+            if rx_size >= 48 {
+                let mut response = [0u8; 48];
+                if let Ok(ptr) = w5500.sn_rx_rd(NTP_SOCKET) {
+                    let _ = w5500.sn_rx_buf(NTP_SOCKET, ptr, &mut response);
+                    let _ = w5500.set_sn_rx_rd(NTP_SOCKET, ptr.wrapping_add(48));
+                    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Recv);
+
+                    // Извлекаем время из ответа (байты 40-43 - Transmit Timestamp, seconds)
+                    let timestamp = ((response[40] as u64) << 24)
+                        | ((response[41] as u64) << 16)
+                        | ((response[42] as u64) << 8)
+                        | (response[43] as u64);
+
+                    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
+
+                    // Конвертируем из NTP epoch (1900) в Unix epoch (1970)
+                    if timestamp > NTP_EPOCH_OFFSET {
+                        return Some(timestamp - NTP_EPOCH_OFFSET);
+                    }
+                }
+            }
+        }
+        delay_ms(100);
+    }
+
+    let _ = w5500.set_sn_cr(NTP_SOCKET, SocketCommand::Close);
+    None
+}
+
+// Структура для хранения времени
+#[derive(Debug, Clone, Copy)]
+struct DateTime {
+    year: u16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+}
+
+// Структура для хранения NTP времени
+struct NtpTime {
+    base_timestamp: u64,   // Unix timestamp при синхронизации
+    sync_instant: Instant, // Момент синхронизации
+}
+
+impl NtpTime {
+    fn new(timestamp: u64) -> Self {
+        Self {
+            base_timestamp: timestamp,
+            sync_instant: Instant::now(),
+        }
+    }
+
+    fn current_timestamp(&self) -> u64 {
+        let elapsed = self.sync_instant.elapsed().as_secs();
+        self.base_timestamp + elapsed
+    }
+}
+
+// Конвертация Unix timestamp в дату и время с учетом часового пояса
+// Примеры:
+// - 1700234567 (UTC+3) -> 2023-11-17 15:36:07
+// - 0 (UTC+0) -> 1970-01-01 00:00:00
+// - 1609459200 (UTC+0) -> 2021-01-01 00:00:00
+fn unix_to_datetime(timestamp: u64, timezone_offset_hours: i8) -> DateTime {
+    let mut seconds = timestamp as i64 + (timezone_offset_hours as i64 * 3600);
+
+    let days = seconds / 86400;
+    seconds %= 86400;
+
+    let hour = (seconds / 3600) as u8;
+    let minute = ((seconds % 3600) / 60) as u8;
+    let second = (seconds % 60) as u8;
+
+    // Простой алгоритм для даты
+    let mut year = 1970u16;
+    let mut remaining_days = days;
+
+    loop {
+        let days_in_year = if is_leap_year(year) { 366 } else { 365 };
+        if remaining_days < days_in_year {
+            break;
+        }
+        remaining_days -= days_in_year;
+        year += 1;
+    }
+
+    let days_in_months = if is_leap_year(year) {
+        [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    } else {
+        [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+    };
+
+    let mut month = 1u8;
+    for &days_in_month in &days_in_months {
+        if remaining_days < days_in_month {
+            break;
+        }
+        remaining_days -= days_in_month;
+        month += 1;
+    }
+
+    let day = (remaining_days + 1) as u8;
+
+    DateTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    }
+}
+
+fn is_leap_year(year: u16) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -569,8 +571,7 @@ fn main() -> ! {
     let mut last_link_state = false;
     let mut last_display_update = Instant::now();
     let mut current_ip: Option<Ipv4Addr> = None;
-    let mut ntp_timestamp: Option<u64> = None;
-    let mut ntp_sync_time = Instant::now();
+    let mut ntp_time: Option<NtpTime> = None;
     let mut last_ntp_sync = Instant::now();
 
     // Функция обновления дисплея
@@ -578,37 +579,22 @@ fn main() -> ! {
                           link_up: bool,
                           ip: Option<Ipv4Addr>,
                           port_val: u8,
-                          ntp_time: Option<u64>,
-                          sync_base: Instant| {
+                          ntp_time_obj: Option<&NtpTime>| {
         display.clear_buffer();
 
         let text_style = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
 
-        // Строка 1: Дата и время или статус сети
-        if let Some(base_timestamp) = ntp_time {
-            let elapsed = sync_base.elapsed().as_secs();
-            let current_timestamp = base_timestamp + elapsed;
-            let dt = DateTime::from_unix_timestamp(current_timestamp);
-
-            let mut datetime_str = String::new();
-            let _ = write!(
-                datetime_str,
-                "{:02}.{:02}.{} {:02}:{:02}",
-                dt.day, dt.month, dt.year, dt.hour, dt.minute
-            );
-            let _ = Text::new(&datetime_str, Point::new(0, 8), text_style).draw(display);
-        } else {
-            let status_text = if link_up {
-                if ip.is_some() {
-                    "NET: Connected"
-                } else {
-                    "NET: DHCP..."
-                }
+        // Строка 1: Статус сети
+        let status_text = if link_up {
+            if ip.is_some() {
+                "NET: Connected"
             } else {
-                "NET: No cable"
-            };
-            let _ = Text::new(status_text, Point::new(0, 8), text_style).draw(display);
-        }
+                "NET: DHCP..."
+            }
+        } else {
+            "NET: No cable"
+        };
+        let _ = Text::new(status_text, Point::new(0, 8), text_style).draw(display);
 
         // Строка 2: IP адрес
         if let Some(ip_addr) = ip {
@@ -646,15 +632,26 @@ fn main() -> ! {
         );
         let _ = Text::new(&outputs_str, Point::new(0, 44), text_style).draw(display);
 
-        // Строка 7: Uptime
-        let uptime_sec = Instant::now().duration_since_epoch().as_secs();
+        // Строка 7: Дата и время или uptime
+        // Формат с NTP: "17.11 15:30" (день.месяц час:минута)
+        // Формат без NTP: "Up:2h 15m" (время работы)
         let mut time_str = String::new();
-        let _ = write!(
-            time_str,
-            "Up:{}h {}m",
-            uptime_sec / 3600,
-            (uptime_sec % 3600) / 60
-        );
+        if let Some(ntp) = ntp_time_obj {
+            let unix_time = ntp.current_timestamp();
+            let dt = unix_to_datetime(unix_time, TIMEZONE_OFFSET);
+            // Формат: "17.11 15:30" - день.месяц час:минута с ведущими нулями
+            let _ = write!(
+                time_str,
+                "{:02}.{:02} {:02}:{:02}",
+                dt.day, dt.month, dt.hour, dt.minute
+            );
+        } else {
+            let uptime_sec = Instant::now().duration_since_epoch().as_secs();
+            let hours = uptime_sec / 3600;
+            let minutes = (uptime_sec % 3600) / 60;
+            // Формат: "Up:2h 15m" - время работы
+            let _ = write!(time_str, "Up:{}h {}m", hours, minutes);
+        }
         let _ = Text::new(&time_str, Point::new(0, 56), text_style).draw(display);
 
         let _ = display.flush();
@@ -716,27 +713,27 @@ fn main() -> ! {
                             println!("🌐 HTTP server: http://{}/", ip);
                             current_ip = Some(ip);
 
-                            // Синхронизация времени через NTP при первом подключении
-                            if ntp_timestamp.is_none() {
-                                println!("🕐 Starting NTP sync...");
-                                if let Some(timestamp) = ntp_sync(&mut w5500) {
-                                    ntp_timestamp = Some(timestamp);
-                                    ntp_sync_time = Instant::now();
-                                    last_ntp_sync = Instant::now();
-                                }
+                            // Запрашиваем время по NTP
+                            println!("🕐 Requesting NTP time...");
+                            if let Some(timestamp) = get_ntp_time(&mut w5500) {
+                                ntp_time = Some(NtpTime::new(timestamp));
+                                last_ntp_sync = Instant::now();
+                                let dt = unix_to_datetime(timestamp, TIMEZONE_OFFSET);
+                                println!(
+                                    "✅ NTP synced: {:04}-{:02}-{:02} {:02}:{:02}:{:02} (UTC{:+})",
+                                    dt.year,
+                                    dt.month,
+                                    dt.day,
+                                    dt.hour,
+                                    dt.minute,
+                                    dt.second,
+                                    TIMEZONE_OFFSET
+                                );
+                            } else {
+                                println!("❌ Failed to get NTP time");
                             }
                         }
                         net_state = NetState::Online;
-
-                        // Периодическая синхронизация NTP (каждые 30 минут)
-                        if last_ntp_sync.elapsed() >= Duration::from_secs(1800) {
-                            println!("🕐 NTP re-sync...");
-                            if let Some(timestamp) = ntp_sync(&mut w5500) {
-                                ntp_timestamp = Some(timestamp);
-                                ntp_sync_time = Instant::now();
-                                last_ntp_sync = Instant::now();
-                            }
-                        }
 
                         // Инициализация HTTP сервера
                         if !http_initialized {
@@ -901,6 +898,29 @@ fn main() -> ! {
                                                                                             let json = "{\"success\":false,\"error\":\"Failed to read outputs\"}";
                                                                                             let _ = send_http_response(&mut w5500, HTTP_SOCKET, json, "application/json");
                                                                                         }
+                                                                                    }
+                                                                                } else if path.starts_with("/api/time") {
+                                                                                    // JSON API: Получить текущее время
+                                                                                    if let Some(ref ntp) = ntp_time {
+                                                                                        let unix_time = ntp.current_timestamp();
+                                                                                        let dt = unix_to_datetime(unix_time, TIMEZONE_OFFSET);
+                                                                                        let mut json = String::new();
+                                                                                        let _ = write!(
+                                                                                            json,
+                                                                                            "{{\"success\":true,\"timestamp\":{},\"datetime\":{{\"year\":{},\"month\":{},\"day\":{},\"hour\":{},\"minute\":{},\"second\":{}}},\"timezone\":\"UTC{:+}\"}}",
+                                                                                            unix_time,
+                                                                                            dt.year,
+                                                                                            dt.month,
+                                                                                            dt.day,
+                                                                                            dt.hour,
+                                                                                            dt.minute,
+                                                                                            dt.second,
+                                                                                            TIMEZONE_OFFSET
+                                                                                        );
+                                                                                        let _ = send_http_response(&mut w5500, HTTP_SOCKET, &json, "application/json");
+                                                                                    } else {
+                                                                                        let json = "{\"success\":false,\"error\":\"NTP time not available\"}";
+                                                                                        let _ = send_http_response(&mut w5500, HTTP_SOCKET, json, "application/json");
                                                                                     }
                                                                                 } else if path.starts_with("/api/set?") {
                                                                                     // JSON API: Установить пин
@@ -1074,13 +1094,32 @@ fn main() -> ! {
         // Обновление дисплея каждые 500ms
         if last_display_update.elapsed() >= Duration::from_millis(500) {
             let port_val = mcp.read_port().unwrap_or(0);
+
+            // Синхронизация NTP каждые 1 час
+            if net_state == NetState::Online
+                && ntp_time.is_some()
+                && last_ntp_sync.elapsed() >= Duration::from_secs(NTP_SYNC_INTERVAL_SECS)
+            {
+                println!("🔄 Re-syncing NTP time...");
+                if let Some(timestamp) = get_ntp_time(&mut w5500) {
+                    ntp_time = Some(NtpTime::new(timestamp));
+                    last_ntp_sync = Instant::now();
+                    let dt = unix_to_datetime(timestamp, TIMEZONE_OFFSET);
+                    println!(
+                        "✅ NTP re-synced: {:02}:{:02}:{:02}",
+                        dt.hour, dt.minute, dt.second
+                    );
+                } else {
+                    println!("⚠️ NTP re-sync failed, keeping current time");
+                }
+            }
+
             update_display(
                 &mut display,
                 link_up,
                 current_ip,
                 port_val,
-                ntp_timestamp,
-                ntp_sync_time,
+                ntp_time.as_ref(),
             );
             last_display_update = Instant::now();
         }

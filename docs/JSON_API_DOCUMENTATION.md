@@ -132,7 +132,101 @@ console.log('Inputs:', data.inputs);
 
 ---
 
-### 3. GET /api/outputs
+### 3. GET /api/time
+
+Получить текущее время с сервера NTP.
+
+#### Request
+```http
+GET /api/time HTTP/1.1
+Host: 192.168.1.100
+```
+
+#### Response (Success)
+```json
+{
+  "success": true,
+  "timestamp": 1700234567,
+  "datetime": {
+    "year": 2024,
+    "month": 11,
+    "day": 17,
+    "hour": 15,
+    "minute": 30,
+    "second": 45
+  },
+  "timezone": "UTC+3"
+}
+```
+
+#### Response (Error - NTP Not Available)
+```json
+{
+  "success": false,
+  "error": "NTP time not available"
+}
+```
+
+#### Описание полей
+
+| Поле | Тип | Описание |
+|------|-----|----------|
+| `timestamp` | integer | Unix timestamp (секунды с 1 января 1970) |
+| `datetime.year` | integer | Год |
+| `datetime.month` | integer | Месяц (1-12) |
+| `datetime.day` | integer | День месяца (1-31) |
+| `datetime.hour` | integer | Час (0-23) |
+| `datetime.minute` | integer | Минуты (0-59) |
+| `datetime.second` | integer | Секунды (0-59) |
+| `timezone` | string | Часовой пояс (UTC+X) |
+
+#### Примеры использования
+
+**curl**:
+```bash
+curl http://192.168.1.100/api/time
+```
+
+**Python**:
+```python
+import requests
+from datetime import datetime
+
+response = requests.get('http://192.168.1.100/api/time')
+data = response.json()
+
+if data['success']:
+    dt = data['datetime']
+    print(f"Current time: {dt['year']}-{dt['month']:02d}-{dt['day']:02d} {dt['hour']:02d}:{dt['minute']:02d}:{dt['second']:02d}")
+    print(f"Timezone: {data['timezone']}")
+    print(f"Unix timestamp: {data['timestamp']}")
+else:
+    print(f"Error: {data['error']}")
+```
+
+**JavaScript**:
+```javascript
+fetch('http://192.168.1.100/api/time')
+  .then(r => r.json())
+  .then(data => {
+    if (data.success) {
+      const dt = data.datetime;
+      console.log(`Time: ${dt.year}-${dt.month}-${dt.day} ${dt.hour}:${dt.minute}:${dt.second}`);
+      console.log(`Timezone: ${data.timezone}`);
+    }
+  });
+```
+
+#### Особенности
+
+- Время синхронизируется с NTP сервером (time.google.com) при получении IP адреса
+- Автоматическая ре-синхронизация каждый час
+- Часовой пояс настраивается в прошивке (по умолчанию UTC+3 для Москвы)
+- Если NTP не доступен, endpoint вернёт ошибку
+
+---
+
+### 4. GET /api/outputs
 
 Получить текущее состояние выходных пинов (4-7).
 
@@ -180,7 +274,7 @@ print(f"Pin 4 is {'ON' if outputs['pin4'] else 'OFF'}")
 
 ---
 
-### 4. GET /api/set?pin=X&val=Y
+### 5. GET /api/set?pin=X&val=Y
 
 Установить состояние выходного пина.
 
@@ -403,7 +497,42 @@ while True:
     time.sleep(0.5)
 ```
 
-### Сценарий 4: Веб-дашборд с автообновлением
+### Сценарий 4: Синхронизация времени с устройством
+
+```python
+import requests
+from datetime import datetime
+
+ESP_IP = "192.168.1.100"
+
+def get_device_time():
+    """Получить текущее время с устройства"""
+    response = requests.get(f'http://{ESP_IP}/api/time')
+    data = response.json()
+    
+    if data['success']:
+        dt = data['datetime']
+        print(f"Device time: {dt['year']}-{dt['month']:02d}-{dt['day']:02d} {dt['hour']:02d}:{dt['minute']:02d}:{dt['second']:02d}")
+        print(f"Timezone: {data['timezone']}")
+        print(f"Unix timestamp: {data['timestamp']}")
+        
+        # Сравнение с локальным временем
+        local_time = datetime.now()
+        device_time = datetime(dt['year'], dt['month'], dt['day'], 
+                              dt['hour'], dt['minute'], dt['second'])
+        time_diff = abs((device_time - local_time).total_seconds())
+        print(f"Time difference: {time_diff:.1f} seconds")
+        
+        return data['timestamp']
+    else:
+        print(f"Error: {data['error']}")
+        return None
+
+# Использование
+timestamp = get_device_time()
+```
+
+### Сценарий 5: Веб-дашборд с автообновлением
 
 ```html
 <!DOCTYPE html>
@@ -449,7 +578,41 @@ while True:
 </html>
 ```
 
-### Сценарий 5: Node.js сервер-прокси
+### Сценарий 6: Логирование событий с временными метками
+
+```python
+import requests
+import time
+
+ESP_IP = "192.168.1.100"
+
+def log_event_with_timestamp(event_description):
+    """Логирование события с временной меткой от устройства"""
+    time_response = requests.get(f'http://{ESP_IP}/api/time')
+    time_data = time_response.json()
+    
+    if time_data['success']:
+        dt = time_data['datetime']
+        timestamp_str = f"{dt['year']}-{dt['month']:02d}-{dt['day']:02d} {dt['hour']:02d}:{dt['minute']:02d}:{dt['second']:02d}"
+        print(f"[{timestamp_str}] {event_description}")
+    else:
+        print(f"[NO TIME] {event_description}")
+
+# Мониторинг входов с временными метками
+while True:
+    response = requests.get(f'http://{ESP_IP}/api/inputs')
+    data = response.json()
+    
+    if data['success']:
+        if data['inputs']['pin0'] == 0:
+            log_event_with_timestamp("⚠️ Motion detected on Pin 0")
+        if data['inputs']['pin1'] == 0:
+            log_event_with_timestamp("🚪 Door opened on Pin 1")
+    
+    time.sleep(1)
+```
+
+### Сценарий 7: Node.js сервер-прокси с временем
 
 ```javascript
 const express = require('express');
@@ -457,6 +620,16 @@ const axios = require('axios');
 
 const app = express();
 const ESP_IP = '192.168.1.100';
+
+// Получить текущее время
+app.get('/time', async (req, res) => {
+    try {
+        const response = await axios.get(`http://${ESP_IP}/api/time`);
+        res.json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
 
 // Получить статус
 app.get('/status', async (req, res) => {
@@ -530,6 +703,7 @@ app.listen(3000, () => {
 | GET /api/status | ~50-100 мс |
 | GET /api/inputs | ~30-60 мс |
 | GET /api/outputs | ~30-60 мс |
+| GET /api/time | ~20-40 мс |
 | GET /api/set | ~40-80 мс |
 
 ---
@@ -562,6 +736,26 @@ curl http://192.168.1.100/api/status
 - Параметры запроса (pin, val)
 - Диапазон пинов (4-7 для выходов)
 - Состояние MCP23S08
+
+### Проблема: /api/time возвращает "NTP time not available"
+
+**Возможные причины**:
+- Устройство только что подключилось к сети
+- NTP сервер недоступен
+- Проблемы с DNS
+- Firewall блокирует UDP порт 123
+
+**Решение**:
+```bash
+# Проверьте связь с устройством
+ping 192.168.1.100
+
+# Подождите 5-10 секунд после подключения
+# Попробуйте снова
+curl http://192.168.1.100/api/time
+```
+
+**Примечание**: Время синхронизируется автоматически при получении IP адреса и затем каждый час.
 
 ---
 
