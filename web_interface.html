@@ -1,0 +1,319 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>MCP23S08 Control</title>
+        <style>
+            body {
+                font-family: Arial, sans-serif;
+                max-width: 800px;
+                margin: 20px auto;
+                padding: 20px;
+                background: #f0f0f0;
+            }
+            .container {
+                background: white;
+                padding: 20px;
+                border-radius: 10px;
+                box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+            }
+            h1 {
+                color: #333;
+                text-align: center;
+                margin-bottom: 30px;
+            }
+            .section {
+                margin: 20px 0;
+                padding: 15px;
+                border: 1px solid #ddd;
+                border-radius: 5px;
+                background: #fafafa;
+            }
+            .section h2 {
+                margin-top: 0;
+                color: #555;
+                font-size: 18px;
+                border-bottom: 2px solid #4caf50;
+                padding-bottom: 10px;
+            }
+            .pin-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+                gap: 10px;
+                margin-top: 10px;
+            }
+            .pin-item {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 10px;
+                background: white;
+                border-radius: 5px;
+                border: 1px solid #e0e0e0;
+            }
+            .pin-name {
+                font-weight: bold;
+                color: #333;
+                font-size: 14px;
+            }
+            .input-status {
+                padding: 5px 10px;
+                border-radius: 3px;
+                font-size: 14px;
+                font-weight: bold;
+                min-width: 50px;
+                text-align: center;
+            }
+            .input-high {
+                background: #4caf50;
+                color: white;
+            }
+            .input-low {
+                background: #757575;
+                color: white;
+            }
+            .btn-group {
+                display: flex;
+                gap: 5px;
+            }
+            .btn {
+                padding: 8px 16px;
+                border: none;
+                border-radius: 5px;
+                cursor: pointer;
+                font-size: 14px;
+                transition: all 0.3s;
+                font-weight: bold;
+            }
+            .btn-on {
+                background: #4caf50;
+                color: white;
+            }
+            .btn-on:hover {
+                background: #45a049;
+                transform: scale(1.05);
+            }
+            .btn-off {
+                background: #f44336;
+                color: white;
+            }
+            .btn-off:hover {
+                background: #da190b;
+                transform: scale(1.05);
+            }
+            .btn-refresh {
+                background: #2196f3;
+                color: white;
+                width: 100%;
+                padding: 12px;
+                margin-top: 15px;
+                font-size: 16px;
+            }
+            .btn-refresh:hover {
+                background: #0b7dda;
+            }
+            .status-info {
+                background: #e3f2fd;
+                padding: 10px;
+                border-radius: 5px;
+                margin-top: 15px;
+                font-size: 14px;
+                border-left: 4px solid #2196f3;
+            }
+            .connection-info {
+                background: #fff3e0;
+                padding: 10px;
+                border-radius: 5px;
+                margin-bottom: 15px;
+                font-size: 13px;
+                border-left: 4px solid #ff9800;
+            }
+            .error {
+                background: #ffebee;
+                border-left-color: #f44336;
+            }
+            .success {
+                background: #e8f5e9;
+                border-left-color: #4caf50;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <h1>🔌 MCP23S08 GPIO Control</h1>
+
+            <div class="connection-info" id="connection-info">
+                <strong>Инструкция:</strong> Замените IP адрес в коде на адрес
+                вашего устройства
+            </div>
+
+            <div class="section">
+                <h2>📥 Входы (Pins 0-3)</h2>
+                <div class="pin-grid" id="inputs">
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 0:</span>
+                        <span class="input-status" id="in0">-</span>
+                    </div>
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 1:</span>
+                        <span class="input-status" id="in1">-</span>
+                    </div>
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 2:</span>
+                        <span class="input-status" id="in2">-</span>
+                    </div>
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 3:</span>
+                        <span class="input-status" id="in3">-</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2>📤 Выходы (Pins 4-7)</h2>
+                <div class="pin-grid">
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 4:</span>
+                        <div class="btn-group">
+                            <button class="btn btn-on" onclick="setPin(4,1)">
+                                ON
+                            </button>
+                            <button class="btn btn-off" onclick="setPin(4,0)">
+                                OFF
+                            </button>
+                        </div>
+                    </div>
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 5:</span>
+                        <div class="btn-group">
+                            <button class="btn btn-on" onclick="setPin(5,1)">
+                                ON
+                            </button>
+                            <button class="btn btn-off" onclick="setPin(5,0)">
+                                OFF
+                            </button>
+                        </div>
+                    </div>
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 6:</span>
+                        <div class="btn-group">
+                            <button class="btn btn-on" onclick="setPin(6,1)">
+                                ON
+                            </button>
+                            <button class="btn btn-off" onclick="setPin(6,0)">
+                                OFF
+                            </button>
+                        </div>
+                    </div>
+                    <div class="pin-item">
+                        <span class="pin-name">Pin 7:</span>
+                        <div class="btn-group">
+                            <button class="btn btn-on" onclick="setPin(7,1)">
+                                ON
+                            </button>
+                            <button class="btn btn-off" onclick="setPin(7,0)">
+                                OFF
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <button class="btn btn-refresh" onclick="updateStatus()">
+                🔄 Обновить статус
+            </button>
+
+            <div class="status-info" id="status">Загрузка...</div>
+        </div>
+
+        <script>
+            // ВАЖНО: Замените этот IP на адрес вашего ESP32
+            const DEVICE_IP = "192.168.1.225"; // << ИЗМЕНИТЕ ЗДЕСЬ
+            const BASE_URL = `http://${DEVICE_IP}/`;
+
+            function setPin(pin, val) {
+                const statusEl = document.getElementById("status");
+                statusEl.innerText = `Отправка команды: Pin ${pin} = ${val ? "HIGH" : "LOW"}...`;
+                statusEl.className = "status-info";
+
+                fetch(`${BASE_URL}/gpio?pin=${pin}&val=${val}`)
+                    .then((r) => {
+                        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                        return r.text();
+                    })
+                    .then(() => {
+                        statusEl.innerText = `✓ Pin ${pin} установлен в ${val ? "HIGH" : "LOW"}`;
+                        statusEl.className = "status-info success";
+                        setTimeout(updateStatus, 100);
+                    })
+                    .catch((e) => {
+                        statusEl.innerText = `✗ Ошибка: ${e.message}`;
+                        statusEl.className = "status-info error";
+                    });
+            }
+
+            function updateStatus() {
+                const statusEl = document.getElementById("status");
+
+                fetch(`${BASE_URL}/status`)
+                    .then((r) => {
+                        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                        return r.text();
+                    })
+                    .then((data) => {
+                        const lines = data.trim().split("\n");
+                        let updated = 0;
+
+                        lines.forEach((line) => {
+                            const parts = line.split(":");
+                            if (parts.length === 2) {
+                                const pin = parts[0].trim();
+                                const val = parts[1].trim();
+                                const el = document.getElementById(pin);
+
+                                if (el) {
+                                    el.innerText = val === "1" ? "HIGH" : "LOW";
+                                    el.className =
+                                        "input-status " +
+                                        (val === "1"
+                                            ? "input-high"
+                                            : "input-low");
+                                    updated++;
+                                }
+                            }
+                        });
+
+                        if (updated > 0) {
+                            statusEl.innerText = `✓ Обновлено: ${new Date().toLocaleTimeString()}`;
+                            statusEl.className = "status-info success";
+                        } else {
+                            statusEl.innerText = "⚠ Нет данных от устройства";
+                            statusEl.className = "status-info";
+                        }
+                    })
+                    .catch((e) => {
+                        statusEl.innerText = `✗ Ошибка подключения: ${e.message}`;
+                        statusEl.className = "status-info error";
+
+                        // Сбрасываем отображение входов
+                        for (let i = 0; i < 4; i++) {
+                            const el = document.getElementById(`in${i}`);
+                            if (el) {
+                                el.innerText = "?";
+                                el.className = "input-status";
+                            }
+                        }
+                    });
+            }
+
+            // Автоматическое обновление каждые 2 секунды
+            setInterval(updateStatus, 2000);
+
+            // Первое обновление при загрузке
+            window.addEventListener("load", () => {
+                setTimeout(updateStatus, 500);
+            });
+        </script>
+    </body>
+</html>

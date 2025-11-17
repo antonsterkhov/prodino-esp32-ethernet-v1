@@ -1,0 +1,30 @@
+[package]
+edition      = "2024"
+name         = "board"
+rust-version = "1.88"
+version      = "0.1.0"
+
+[[bin]]
+name = "board"
+path = "src/main.rs"
+
+[dependencies]
+
+esp-hal = { version = "1.0.0", features = ["defmt", "esp32", "unstable"] }
+
+defmt                  = "1.0.1"
+esp-bootloader-esp-idf = { version = "0.4.0", features = ["defmt", "esp32"] }
+
+critical-section = "1.2.0"
+esp-alloc        = { version = "0.9.0", features = ["defmt"] }
+esp-println      = { version = "0.16.1", features = ["defmt-espflash", "esp32"] }
+
+embedded-hal-bus = "0.3.0"
+embedded-hal = "1.0.0"
+
+w5500-dhcp = {version = "0.7.0",features = ["eh1"]}
+w5500-hl = { version = "0.12.0", features = ["eh1"] }
+
+mcp23s08-io={path = "../mcp23s08-io"}
+rand_core = "0.9.3"
+log = "0.4.28"
