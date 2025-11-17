@@ -291,7 +291,7 @@ fn main() -> ! {
     );
 
     let cs_mcp = Output::new(
-        _peripherals.GPIO5,
+        _peripherals.GPIO32,
         Level::High,
         OutputConfig::default().with_drive_mode(esp_hal::gpio::DriveMode::PushPull),
     );
