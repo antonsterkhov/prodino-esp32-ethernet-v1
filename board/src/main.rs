@@ -11,6 +11,7 @@ use core::fmt::Write;
 
 use esp_hal::{
     clock::CpuClock,
+    i2c::master::{Config as I2cConfig, I2c},
     main,
     time::{Duration, Instant},
 };
@@ -27,12 +28,21 @@ use esp_hal::time::Rate;
 use esp_println as _;
 use esp_println::println;
 
-use w5500_dhcp::ll::net::Eui48Addr;
+use w5500_dhcp::ll::net::{Eui48Addr, Ipv4Addr};
 use w5500_dhcp::ll::{
     LinkStatus, Protocol, Registers, Sn, SocketCommand, SocketMode, SocketStatus,
 };
 
 use mcp23s08_io::mcp23s08::{Mcp23s08, Pin};
+
+// SSD1306 дисплей
+use embedded_graphics::{
+    mono_font::{MonoTextStyle, ascii::FONT_6X10},
+    pixelcolor::BinaryColor,
+    prelude::*,
+    text::Text,
+};
+use ssd1306::{I2CDisplayInterface, Ssd1306, prelude::*};
 
 #[panic_handler]
 fn panic(p: &core::panic::PanicInfo) -> ! {
@@ -281,7 +291,7 @@ fn main() -> ! {
     );
 
     let cs_mcp = Output::new(
-        _peripherals.GPIO32,
+        _peripherals.GPIO5,
         Level::High,
         OutputConfig::default().with_drive_mode(esp_hal::gpio::DriveMode::PushPull),
     );
@@ -291,6 +301,24 @@ fn main() -> ! {
         Level::High,
         OutputConfig::default().with_drive_mode(esp_hal::gpio::DriveMode::PushPull),
     );
+
+    // Инициализация I2C для SSD1306
+    let i2c = I2c::new(_peripherals.I2C0, I2cConfig::default())
+        .unwrap()
+        .with_sda(_peripherals.GPIO15)
+        .with_scl(_peripherals.GPIO13);
+
+    // Инициализация SSD1306 дисплея
+    let interface = I2CDisplayInterface::new(i2c);
+    let mut display = Ssd1306::new(interface, DisplaySize128x64, DisplayRotation::Rotate0)
+        .into_buffered_graphics_mode();
+
+    match display.init() {
+        Ok(_) => println!("🖥️ SSD1306 initialized"),
+        Err(_) => println!("❌ SSD1306 init failed"),
+    }
+    display.clear_buffer();
+    let _ = display.flush();
 
     let spi_conf = Config::default()
         .with_mode(Mode::_0)
@@ -379,6 +407,77 @@ fn main() -> ! {
     dhcp.setup_socket(&mut w5500).unwrap();
 
     let mut last_link_state = false;
+    let mut last_display_update = Instant::now();
+    let mut current_ip: Option<Ipv4Addr> = None;
+
+    // Функция обновления дисплея
+    let update_display =
+        |display: &mut Ssd1306<_, _, _>, link_up: bool, ip: Option<Ipv4Addr>, port_val: u8| {
+            display.clear_buffer();
+
+            let text_style = MonoTextStyle::new(&FONT_6X10, BinaryColor::On);
+
+            // Строка 1: Статус сети
+            let status_text = if link_up {
+                if ip.is_some() {
+                    "NET: Connected"
+                } else {
+                    "NET: DHCP..."
+                }
+            } else {
+                "NET: No cable"
+            };
+            let _ = Text::new(status_text, Point::new(0, 8), text_style).draw(display);
+
+            // Строка 2: IP адрес
+            if let Some(ip_addr) = ip {
+                let octets = ip_addr.octets();
+                let mut ip_str = String::new();
+                let _ = write!(
+                    ip_str,
+                    "IP:{}.{}.{}.{}",
+                    octets[0], octets[1], octets[2], octets[3]
+                );
+                let _ = Text::new(&ip_str, Point::new(0, 20), text_style).draw(display);
+            }
+
+            // Строка 3-4: Входы
+            let mut inputs_str = String::new();
+            let _ = write!(
+                inputs_str,
+                "IN:{}{}{}{}",
+                if port_val & 1 != 0 { "1" } else { "0" },
+                if port_val & 2 != 0 { "1" } else { "0" },
+                if port_val & 4 != 0 { "1" } else { "0" },
+                if port_val & 8 != 0 { "1" } else { "0" }
+            );
+            let _ = Text::new(&inputs_str, Point::new(0, 32), text_style).draw(display);
+
+            // Строка 5-6: Выходы
+            let mut outputs_str = String::new();
+            let _ = write!(
+                outputs_str,
+                "OUT:{}{}{}{}",
+                if port_val & 16 != 0 { "1" } else { "0" },
+                if port_val & 32 != 0 { "1" } else { "0" },
+                if port_val & 64 != 0 { "1" } else { "0" },
+                if port_val & 128 != 0 { "1" } else { "0" }
+            );
+            let _ = Text::new(&outputs_str, Point::new(0, 44), text_style).draw(display);
+
+            // Строка 7: Время работы
+            let uptime_sec = Instant::now().duration_since_epoch().as_secs();
+            let mut time_str = String::new();
+            let _ = write!(
+                time_str,
+                "Up:{}h {}m",
+                uptime_sec / 3600,
+                (uptime_sec % 3600) / 60
+            );
+            let _ = Text::new(&time_str, Point::new(0, 56), text_style).draw(display);
+
+            let _ = display.flush();
+        };
 
     loop {
         let phy = match w5500.phycfgr() {
@@ -434,6 +533,7 @@ fn main() -> ! {
                         if net_state != NetState::Online {
                             println!("✅ Got IP: {:?}", ip);
                             println!("🌐 HTTP server: http://{}/", ip);
+                            current_ip = Some(ip);
                         }
                         net_state = NetState::Online;
 
@@ -763,10 +863,18 @@ fn main() -> ! {
             (NetState::DhcpInit, false) | (NetState::Online, false) => {
                 if net_state == NetState::Online {
                     println!("📡 Connection lost");
+                    current_ip = None;
                 }
                 net_state = NetState::NoLink;
                 http_initialized = false;
             }
+        }
+
+        // Обновление дисплея каждые 500ms
+        if last_display_update.elapsed() >= Duration::from_millis(500) {
+            let port_val = mcp.read_port().unwrap_or(0);
+            update_display(&mut display, link_up, current_ip, port_val);
+            last_display_update = Instant::now();
         }
 
         delay_ms(10);

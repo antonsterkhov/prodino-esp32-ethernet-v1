@@ -28,3 +28,7 @@ w5500-hl = { version = "0.12.0", features = ["eh1"] }
 mcp23s08-io={path = "../mcp23s08-io"}
 rand_core = "0.9.3"
 log = "0.4.28"
+
+# SSD1306 дисплей
+ssd1306 = "0.9.0"
+embedded-graphics = "0.8.1"
