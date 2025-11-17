@@ -92,9 +92,12 @@ h1{color:#333;text-align:center}
 .pin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
 .pin-item{display:flex;align-items:center;justify-content:space-between;padding:10px;background:#f9f9f9;border-radius:5px}
 .pin-name{font-weight:bold;color:#333}
-.input-status{padding:5px 10px;border-radius:3px;font-size:14px}
+.input-status{padding:5px 10px;border-radius:3px;font-size:14px;min-width:50px;text-align:center}
 .input-high{background:#4CAF50;color:white}
 .input-low{background:#757575;color:white}
+.output-status{padding:5px 10px;border-radius:3px;font-size:12px;font-weight:bold;min-width:40px;text-align:center;display:inline-block;margin-right:5px}
+.output-on{background:#4CAF50;color:white}
+.output-off{background:#757575;color:white}
 .btn{padding:8px 16px;border:none;border-radius:5px;cursor:pointer;font-size:14px;transition:all 0.3s}
 .btn-on{background:#4CAF50;color:white}
 .btn-on:hover{background:#45a049}
@@ -121,28 +124,28 @@ h1{color:#333;text-align:center}
 <h2>📤 Выходы (Pins 4-7)</h2>
 <div class="pin-grid">
 <div class="pin-item">
-<span class="pin-name">Pin 4:</span>
+<span class="pin-name">Pin 4: <span class="output-status" id="out4">-</span></span>
 <div>
 <button class="btn btn-on" onclick="setPin(4,1)">ON</button>
 <button class="btn btn-off" onclick="setPin(4,0)">OFF</button>
 </div>
 </div>
 <div class="pin-item">
-<span class="pin-name">Pin 5:</span>
+<span class="pin-name">Pin 5: <span class="output-status" id="out5">-</span></span>
 <div>
 <button class="btn btn-on" onclick="setPin(5,1)">ON</button>
 <button class="btn btn-off" onclick="setPin(5,0)">OFF</button>
 </div>
 </div>
 <div class="pin-item">
-<span class="pin-name">Pin 6:</span>
+<span class="pin-name">Pin 6: <span class="output-status" id="out6">-</span></span>
 <div>
 <button class="btn btn-on" onclick="setPin(6,1)">ON</button>
 <button class="btn btn-off" onclick="setPin(6,0)">OFF</button>
 </div>
 </div>
 <div class="pin-item">
-<span class="pin-name">Pin 7:</span>
+<span class="pin-name">Pin 7: <span class="output-status" id="out7">-</span></span>
 <div>
 <button class="btn btn-on" onclick="setPin(7,1)">ON</button>
 <button class="btn btn-off" onclick="setPin(7,0)">OFF</button>
@@ -161,23 +164,28 @@ fetch('/gpio?pin='+pin+'&val='+val)
 .catch(e=>document.getElementById('status').innerText='Ошибка: '+e);
 }
 function updateStatus(){
-fetch('/status')
-.then(r=>r.text())
+fetch('/api/status')
+.then(r=>r.json())
 .then(data=>{
-const lines=data.split('\n');
-lines.forEach(line=>{
-const parts=line.split(':');
-if(parts.length===2){
-const pin=parts[0].trim();
-const val=parts[1].trim();
-const el=document.getElementById(pin);
+if(data.success){
+for(let i=0;i<4;i++){
+const el=document.getElementById('in'+i);
 if(el){
-el.innerText=val==='1'?'HIGH':'LOW';
-el.className='input-status '+(val==='1'?'input-high':'input-low');
+const val=data.inputs['pin'+i];
+el.innerText=val?'HIGH':'LOW';
+el.className='input-status '+(val?'input-high':'input-low');
 }
 }
-});
+for(let i=4;i<8;i++){
+const el=document.getElementById('out'+i);
+if(el){
+const val=data.outputs['pin'+i];
+el.innerText=val?'ON':'OFF';
+el.className='output-status '+(val?'output-on':'output-off');
+}
+}
 document.getElementById('status').innerText='✓ Обновлено: '+new Date().toLocaleTimeString();
+}
 })
 .catch(e=>document.getElementById('status').innerText='Ошибка: '+e);
 }
