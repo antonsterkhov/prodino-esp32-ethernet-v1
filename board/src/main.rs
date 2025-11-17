@@ -168,7 +168,7 @@ h1{color:#333;text-align:center}
 </div>
 <script>
 function setPin(pin,val){
-fetch('/gpio?pin='+pin+'&val='+val)
+fetch('/api/set?pin='+pin+'&val='+val)
 .then(r=>r.text())
 .then(()=>updateStatus())
 .catch(e=>document.getElementById('status').innerText='Ошибка: '+e);
