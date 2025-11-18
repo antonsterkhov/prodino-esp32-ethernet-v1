@@ -100,7 +100,7 @@
 │  GPIO23    │   MOSI      │   MOSI       │    MOSI     │  SPI Data Out        │
 │  GPIO19    │   MISO      │   MISO       │    MISO     │  SPI Data In         │
 │  GPIO33    │     CS      │     —        │      —      │  W5500 Chip Select   │
-│  GPIO5     │     —       │     CS       │      —      │  MCP23S08 CS         │
+│  GPIO32    │     —       │     CS       │      —      │  MCP23S08 CS         │
 │  GPIO12    │    RST      │     —        │      —      │  W5500 Reset         │
 │   3.3V     │    VCC      │    VCC       │    VCC      │  Power Supply        │
 │   GND      │    GND      │    GND       │    GND      │  Ground              │
